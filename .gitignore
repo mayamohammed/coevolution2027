@@ -42,3 +42,6 @@ report_gui_*.json
 
 # Rapports générés localement (contiennent des chemins absolus)
 report_gui_*.json
+
+# Local application runtime
+/.runtime/

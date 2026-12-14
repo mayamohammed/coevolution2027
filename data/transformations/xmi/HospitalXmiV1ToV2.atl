@@ -1,0 +1,32 @@
+-- @atlcompiler emftvm
+module HospitalXmiV1ToV2;
+create OUT : HospitalV2 from IN : HospitalV1;
+
+rule Customer {
+    from s : HospitalV1!Customer
+    to t : HospitalV2!Customer (
+        id <- s.id,
+        name <- s.name,
+        email <- s.email,
+        orders <- s.orders
+    )
+}
+
+rule Order {
+    from s : HospitalV1!Order
+    to t : HospitalV2!Order (
+        orderNumber <- s.orderNumber,
+        date <- s.date,
+        total <- s.total,
+        products <- s.products
+    )
+}
+
+rule Product {
+    from s : HospitalV1!Product
+    to t : HospitalV2!Product (
+        sku <- s.sku,
+        label <- s.label,
+        unitPrice <- s.unitPrice
+    )
+}

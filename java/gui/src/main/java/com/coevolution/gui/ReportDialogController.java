@@ -61,13 +61,13 @@ public class ReportDialogController {
         try {
             Files.writeString(f.toPath(), content, StandardCharsets.UTF_8);
             if (lblDownloadStatus != null) {
-                lblDownloadStatus.setText("âœ” EnregistrÃ© : " + f.getName());
+                lblDownloadStatus.setText("✔ Enregistré : " + f.getName());
                 lblDownloadStatus.setStyle(
                         "-fx-text-fill: #238636; -fx-font-weight: 700;");
             }
         } catch (IOException e) {
             if (lblDownloadStatus != null) {
-                lblDownloadStatus.setText("âœ˜ Erreur : " + e.getMessage());
+                lblDownloadStatus.setText("✘ Erreur : " + e.getMessage());
                 lblDownloadStatus.setStyle(
                         "-fx-text-fill: #f85149; -fx-font-weight: 700;");
             }

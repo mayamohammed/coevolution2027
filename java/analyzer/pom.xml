@@ -16,6 +16,12 @@
 
     <dependencies>
         <dependency>
+            <groupId>com.coevolution</groupId>
+            <artifactId>coevolution-core</artifactId>
+            <version>1.0.0</version>
+        </dependency>
+
+        <dependency>
             <groupId>org.eclipse.emf</groupId>
             <artifactId>org.eclipse.emf.ecore</artifactId>
             <version>2.23.0</version>

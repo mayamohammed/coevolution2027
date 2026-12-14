@@ -1,5 +1,7 @@
 package com.coevolution.migrator;
 
+import com.coevolution.core.EcoreNames;
+
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EAttribute;
 import org.eclipse.emf.ecore.EClass;
@@ -46,7 +48,7 @@ public class EcoreModelIndex {
     private void indexPackage(EPackage pkg) {
         for (EClassifier c : pkg.getEClassifiers()) {
             if (c instanceof EClass) {
-                classesByName.put(c.getName(), (EClass) c);
+                classesByName.put(EcoreNames.classifier(c), (EClass) c);
             }
         }
         for (EPackage sub : pkg.getESubpackages()) {

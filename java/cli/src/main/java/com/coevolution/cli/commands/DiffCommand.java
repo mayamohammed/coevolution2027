@@ -2,7 +2,14 @@ package com.coevolution.cli.commands;
 
 import com.coevolution.predictor.FlaskApiClient;
 import java.io.File;
-import java.util.HashMap;
+import com.coevolution.analyzer.diff.EcoreDiff;
+import com.coevolution.analyzer.diff.comparator.MetamodelComparator;
+import com.coevolution.analyzer.diff.diff.DiffCategorizer;
+import com.coevolution.analyzer.diff.diff.LevenshteinDetector;
+import com.coevolution.analyzer.features.PredictionFeatures;
+import com.coevolution.predictor.PredictionService.PredictionResult;
+
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 public class DiffCommand {
@@ -41,53 +48,29 @@ public class DiffCommand {
         System.out.println("  v2 : " + f2.getAbsolutePath());
 
         
-        long sizeDiff = Math.abs(f2.length() - f1.length());
-        Map<String, Object> features = estimateFeatures(f1, f2, sizeDiff);
+        try {
+            var comparator = new MetamodelComparator();
+            var source = comparator.snapshot(EcoreDiff.load(f1));
+            var target = comparator.snapshot(EcoreDiff.load(f2));
+            var deltas = new DiffCategorizer().categorize(source, target);
+            deltas = new LevenshteinDetector().detectAttributeRenames(deltas, source, target, 0.80);
 
-        System.out.println("[diff] Estimated features: " + features);
-        System.out.println("[diff] Calling prediction API ...");
-
-        Map<String, Object> result = client.postPredict(features);
-
-        if (result.containsKey("error")) {
-            System.err.println("[ERROR] " + result.get("error")); System.exit(1); }
-
-        System.out.println("=" .repeat(50));
-        System.out.println("  DIFF + PREDICTION RESULT");
-        System.out.println("=" .repeat(50));
-        System.out.printf ("  v1 size    : %d bytes%n", f1.length());
-        System.out.printf ("  v2 size    : %d bytes%n", f2.length());
-        System.out.printf ("  Size diff  : %d bytes%n", sizeDiff);
-        System.out.printf ("  Prediction : %s%n", result.get("prediction"));
-        System.out.printf ("  Confidence : %s%%%n",
-            result.getOrDefault("confidence_pct", "N/A"));
-        System.out.println("=" .repeat(50));
-    }
-
-    private Map<String, Object> estimateFeatures(File f1, File f2, long sizeDiff) {
-        Map<String, Object> m = new HashMap<>();
-        int estimated = (int) Math.min(sizeDiff / 100, 5);
-        if (f2.length() > f1.length()) {
-            m.put("nb_added_classes",    Math.max(1, estimated));
-            m.put("nb_added_attributes", estimated);
-        } else if (f2.length() < f1.length()) {
-            m.put("nb_removed_classes",    Math.max(1, estimated));
-            m.put("nb_removed_attributes", estimated);
-        } else {
-            m.put("nb_type_changes", 1);
+            if (deltas.isEmpty()) {
+                System.out.println("Prediction : NO_CHANGE");
+                return;
+            }
+            Map<String, Object> features = new LinkedHashMap<>(PredictionFeatures.extract(source, target, deltas));
+            var result = PredictionResult.fromMap(client.postPredict(features));
+            if (result.isError()) {
+                System.err.println("[ERROR] " + result.getError());
+                System.exit(1);
+            }
+            System.out.printf("Prediction : %s%n", result.getPrediction());
+            System.out.printf("Confidence : %.2f%%%n", result.getConfidencePct());
+            System.out.printf("Deltas     : %d%n", deltas.size());
+        } catch (Exception ex) {
+            System.err.println("[ERROR] Analysis failed: " + ex.getMessage());
+            System.exit(1);
         }
-        m.put("nb_removed_classes",     m.getOrDefault("nb_removed_classes",    0));
-        m.put("nb_added_attributes",    m.getOrDefault("nb_added_attributes",   0));
-        m.put("nb_removed_attributes",  m.getOrDefault("nb_removed_attributes", 0));
-        m.put("nb_type_changes",        m.getOrDefault("nb_type_changes",       0));
-        m.put("nb_added_references",    0);
-        m.put("nb_removed_references",  0);
-        m.put("nb_multiplicity_changes",0);
-        m.put("nb_containment_changes", 0);
-        m.put("nb_abstract_changes",    0);
-        m.put("nb_supertype_changes",   0);
-        m.put("nsuri_changed",          0);
-        return m;
     }
 }
-

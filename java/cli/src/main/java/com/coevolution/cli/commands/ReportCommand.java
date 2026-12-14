@@ -49,6 +49,10 @@ public class ReportCommand {
             System.err.println("[ERROR] API not reachable"); System.exit(1); }
 
         List<PredictionResult> results = service.predictBatch(vectors);
+        if (results.size() != vectors.size()) {
+            System.err.println("[ERROR] API did not return a result for each row.");
+            System.exit(1);
+        }
 
         
         String timestamp = new SimpleDateFormat("yyyyMMdd_HHmmss").format(new Date());
@@ -85,6 +89,9 @@ public class ReportCommand {
                                       StandardCharsets.UTF_8))) {
             String headerLine = br.readLine();
             if (headerLine == null) return list;
+            headerLine = headerLine.replaceFirst("^\uFEFF", "");
+            if (headerLine.equalsIgnoreCase("sep=,")) headerLine = br.readLine();
+            if (headerLine == null) return list;
             String[] headers = headerLine.split(",");
 
             String line;
@@ -97,6 +104,12 @@ public class ReportCommand {
                     try { v = (int) Double.parseDouble(vals[i].trim()); }
                     catch (NumberFormatException ex) {  }
                     switch (h) {
+                        case "nb_classes_v1":          fv.setClassesV1(v);           break;
+                        case "nb_classes_v2":          fv.setClassesV2(v);           break;
+                        case "nb_attributes_v1":       fv.setAttributesV1(v);        break;
+                        case "nb_attributes_v2":       fv.setAttributesV2(v);        break;
+                        case "nb_references_v1":       fv.setReferencesV1(v);        break;
+                        case "nb_references_v2":       fv.setReferencesV2(v);        break;
                         case "nb_added_classes":       fv.setNbAddedClasses(v);       break;
                         case "nb_removed_classes":     fv.setNbRemovedClasses(v);     break;
                         case "nb_added_attributes":    fv.setNbAddedAttributes(v);    break;
@@ -129,7 +142,7 @@ public class ReportCommand {
                 if (r.isError()) {
                     pw.printf("%d,,,%s%n", i, r.getError());
                 } else {
-                    pw.printf("%d,%s,%.2f,%n",
+                    pw.printf(Locale.ROOT, "%d,%s,%.2f,%n",
                         i, r.getPrediction(), r.getConfidencePct());
                 }
             }

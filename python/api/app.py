@@ -1,9 +1,10 @@
 ﻿import sys 
 from pathlib import Path 
 sys .path .insert (0 ,str (Path (__file__ ).resolve ().parent .parent ))
-import json 
+import json
+import math
 import joblib 
-import numpy as np 
+import pandas as pd
 from flask import Flask ,request ,jsonify 
 from config import MODELS_ML_DIR ,REPORTS_DIR ,FLASK_HOST ,FLASK_PORT 
 
@@ -47,6 +48,8 @@ def model_info ():
     "random_forest_test":report .get ("random_forest_test"),
     "xgboost_test":report .get ("xgboost_test"),
     "best_test_accuracy":report ["best_test_accuracy"],
+    "test_novel_vectors":report.get("test_novel_vectors"),
+    "selection_metric":report.get("selection_metric"),
     "nb_train":report ["nb_train"],
     "nb_val":report ["nb_val"],
     "nb_test":report ["nb_test"],
@@ -56,76 +59,81 @@ def model_info ():
     "top_features":list (report ["feature_importance"].items ())[:5 ]
     }),200 
 
-@app .route ("/predict",methods =["POST"])
-def predict ():
-    try :
-        data =request .get_json (force =True )
-        if data is None :
-            return jsonify ({"error":"Body JSON manquant"}),400 
+def feature_values(payload):
+    if not isinstance(payload, dict):
+        raise ValueError("Expected a JSON object")
+    if "features" in payload:
+        values = payload["features"]
+        if not isinstance(values, list) or len(values) != len(FEATURES):
+            raise ValueError(f"Expected {len(FEATURES)} features in order")
+    else:
+        missing = [name for name in FEATURES if name not in payload]
+        if missing:
+            raise ValueError("Missing features: " + ", ".join(missing))
+        values = [payload[name] for name in FEATURES]
+    numbers = []
+    for name, value in zip(FEATURES, values):
+        try:
+            if isinstance(value, bool):
+                raise ValueError
+            number = float(value)
+            if not math.isfinite(number) or abs(number) > 3.4e38:
+                raise ValueError
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"{name} must be a finite number") from None
+        numbers.append(number)
+    return numbers
 
-        if "features"in data :
-            values =data ["features"]
-            if len (values )!=len (FEATURES ):
-                return jsonify ({
-                "error":f"{len(FEATURES)} features attendues, {len(values)} recues",
-                "expected":FEATURES 
-                }),400 
-        else :
-            missing =[f for f in FEATURES if f not in data ]
-            if missing :
-                return jsonify ({"error":"Features manquantes","missing":missing }),400 
-            values =[float (data [f ])for f in FEATURES ]
 
-        X =np .array (values ).reshape (1 ,-1 )
-        pred_enc =model .predict (X )[0 ]
-        pred_proba =model .predict_proba (X )[0 ]
-        pred_label =encoder .inverse_transform ([pred_enc ])[0 ]
-        confidence =float (pred_proba [pred_enc ])
-
-        top3_idx =np .argsort (pred_proba )[::-1 ][:3 ]
-        top3 =[
-        {
-        "label":encoder .inverse_transform ([i ])[0 ],
-        "confidence":round (float (pred_proba [i ]),4 )
-        }
-        for i in top3_idx 
+def predict_rows(rows):
+    frame = pd.DataFrame(rows, columns=FEATURES)
+    probabilities = model.predict_proba(frame)
+    results = []
+    for scores in probabilities:
+        ranked = sorted(range(len(scores)), key=lambda index: (-scores[index], index))[:3]
+        top3 = [
+            {"label": encoder.classes_[int(model.classes_[index])],
+             "confidence": round(float(scores[index]), 4)}
+            for index in ranked
         ]
+        results.append({
+            "prediction": top3[0]["label"],
+            "confidence": top3[0]["confidence"],
+            "top3": top3,
+        })
+    return results
 
-        return jsonify ({
-        "prediction":pred_label ,
-        "confidence":round (confidence ,4 ),
-        "top3":top3 ,
-        "features_received":dict (zip (FEATURES ,values ))
-        }),200 
 
-    except Exception as e :
-        return jsonify ({"error":str (e )}),500 
+@app.post("/predict")
+def predict():
+    try:
+        values = feature_values(request.get_json(silent=True))
+    except ValueError as ex:
+        return jsonify(error=str(ex)), 400
 
-@app .route ("/predict/batch",methods =["POST"])
-def predict_batch ():
-    try :
-        data =request .get_json (force =True )
-        if "pairs"not in data :
-            return jsonify ({"error":"Champ pairs manquant"}),400 
+    result, = predict_rows([values])
+    result["features_received"] = dict(zip(FEATURES, values))
+    return jsonify(result)
 
-        results =[]
-        for i ,pair in enumerate (data ["pairs"]):
-            values =pair ["features"]if "features"in pair else [float (pair .get (f ,0 ))for f in FEATURES ]
-            X =np .array (values ).reshape (1 ,-1 )
-            pred_enc =model .predict (X )[0 ]
-            pred_proba =model .predict_proba (X )[0 ]
-            pred_label =encoder .inverse_transform ([pred_enc ])[0 ]
-            confidence =float (pred_proba [pred_enc ])
-            results .append ({
-            "index":i ,
-            "prediction":pred_label ,
-            "confidence":round (confidence ,4 )
-            })
 
-        return jsonify ({"total":len (results ),"results":results }),200 
+@app.post("/predict/batch")
+def predict_batch():
+    payload = request.get_json(silent=True)
+    pairs = payload.get("pairs") if isinstance(payload, dict) else None
+    if not isinstance(pairs, list) or not pairs:
+        return jsonify(error="pairs must be a non-empty array"), 400
 
-    except Exception as e :
-        return jsonify ({"error":str (e )}),500 
+    rows = []
+    for index, pair in enumerate(pairs):
+        try:
+            rows.append(feature_values(pair))
+        except ValueError as ex:
+            return jsonify(error=str(ex), index=index), 400
+
+    results = predict_rows(rows)
+    for index, result in enumerate(results):
+        result["index"] = index
+    return jsonify(total=len(results), results=results)
 
 if __name__ =="__main__":
     print (f"\n[API] Demarrage sur http://{FLASK_HOST}:{FLASK_PORT}")

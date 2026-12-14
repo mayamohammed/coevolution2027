@@ -57,9 +57,9 @@ public class XmiReportExporter {
         for (XmiMigrationResult.FileResult fr : mig.fileResults) {
             String inName  = new File(fr.inputFile).getName();
             String outName = fr.outputFile != null ? new File(fr.outputFile).getName() : "";
-            String valid = "?", errors = "";
+            String valid = "", errors = fr.errorMessage == null ? "" : fr.errorMessage;
             for (XmiConformanceValidator.FileValidation fv : val.fileReports) {
-                if (fv.fileName.equals(outName) || fv.fileName.equals(inName)) {
+                if (fr.success && fv.fileName.equals(outName)) {
                     valid  = String.valueOf(fv.valid);
                     errors = String.join("; ", fv.errors);
                     break;
@@ -77,14 +77,17 @@ public class XmiReportExporter {
     private void write(File f, String c) {
         try { Files.writeString(f.toPath(), c, StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
-        } catch (IOException ex) { System.err.println("[EXPORT] " + ex.getMessage()); }
+        } catch (IOException ex) { throw new java.io.UncheckedIOException("Cannot write " + f, ex); }
     }
-    private String esc(String s) {
-        return s==null?"":s.replace("\\","\\\\").replace("\"","\\\"").replace("\n"," ");
+    static String esc(String s) {
+        return s == null ? "" : new String(com.fasterxml.jackson.core.io.JsonStringEncoder.getInstance().quoteAsString(s));
     }
-    private String csv(String s) {
-        if (s==null||s.isBlank()) return "";
-        return (s.contains(",")||s.contains("\""))?"\""+s.replace("\"","\"\"")+"\"":s;
+
+    static String csv(String s) {
+        if (s == null) return "";
+        if (s.contains(",") || s.contains("\"") || s.contains("\r") || s.contains("\n")) {
+            return "\"" + s.replace("\"", "\"\"") + "\"";
+        }
+        return s;
     }
 }
-

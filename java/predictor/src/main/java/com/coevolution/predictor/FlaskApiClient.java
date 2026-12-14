@@ -1,5 +1,9 @@
 package com.coevolution.predictor;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -12,6 +16,9 @@ import java.util.List;
 import java.util.Map;
 
 public class FlaskApiClient {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final TypeReference<Map<String, Object>> OBJECT = new TypeReference<>() {};
+
 
     private final String baseUrl;
     private final int    timeoutMs;
@@ -30,7 +37,7 @@ public class FlaskApiClient {
     public boolean checkHealth() {
         try {
             String response = httpGet("/health");
-            return response != null && response.contains("ok");
+            return "OK".equalsIgnoreCase(String.valueOf(parseJsonObject(response).get("status")));
         } catch (Exception e) {
             System.err.println("[WARN] Health check failed: " + e.getMessage());
             return false;
@@ -67,15 +74,7 @@ public class FlaskApiClient {
             List<Map<String, Object>> items) {
         List<PredictionService.PredictionResult> results = new ArrayList<>();
         try {
-            StringBuilder sb = new StringBuilder();
-            sb.append("{\"items\":[");
-            for (int i = 0; i < items.size(); i++) {
-                if (i > 0) sb.append(",");
-                sb.append(toJson(items.get(i)));
-            }
-            sb.append("]}");
-
-            String response = httpPost("/predict/batch", sb.toString());
+            String response = httpPost("/predict/batch", toJson(Map.of("pairs", items)));
             Map<String, Object> resp = parseJsonObject(response);
 
             Object rawList = resp.get("results");
@@ -145,99 +144,12 @@ public class FlaskApiClient {
     }
 
     
-    static String toJson(Map<String, Object> map) {
-        StringBuilder sb = new StringBuilder("{");
-        boolean first = true;
-        for (Map.Entry<String, Object> e : map.entrySet()) {
-            if (!first) sb.append(",");
-            first = false;
-            sb.append("\"").append(e.getKey()).append("\":");
-            Object v = e.getValue();
-            if (v instanceof String) {
-                sb.append("\"").append(v).append("\"");
-            } else if (v instanceof Number) {
-                sb.append(v);
-            } else if (v instanceof Boolean) {
-                sb.append(v);
-            } else if (v == null) {
-                sb.append("null");
-            } else {
-                sb.append("\"").append(v).append("\"");
-            }
-        }
-        sb.append("}");
-        return sb.toString();
+    static String toJson(Map<String, Object> map) throws JsonProcessingException {
+        return JSON.writeValueAsString(map);
     }
 
-    
-    @SuppressWarnings("unchecked")
-    static Map<String, Object> parseJsonObject(String json) {
-        Map<String, Object> map = new HashMap<>();
-        if (json == null || json.isBlank()) return map;
-        json = json.trim();
-        if (json.startsWith("{")) json = json.substring(1);
-        if (json.endsWith("}"))  json = json.substring(0, json.length() - 1);
-
-        int i = 0;
-        while (i < json.length()) {
-            
-            while (i < json.length() &&
-                   (json.charAt(i) == ',' || json.charAt(i) == ' ')) i++;
-            if (i >= json.length()) break;
-
-            
-            if (json.charAt(i) != '"') { i++; continue; }
-            int keyStart = i + 1;
-            int keyEnd   = json.indexOf('"', keyStart);
-            if (keyEnd < 0) break;
-            String key = json.substring(keyStart, keyEnd);
-            i = keyEnd + 1;
-
-            
-            while (i < json.length() && json.charAt(i) != ':') i++;
-            i++;
-            while (i < json.length() && json.charAt(i) == ' ') i++;
-
-            
-            if (i >= json.length()) break;
-            char c = json.charAt(i);
-            if (c == '"') {
-                int vs = i + 1;
-                int ve = json.indexOf('"', vs);
-                if (ve < 0) break;
-                map.put(key, json.substring(vs, ve));
-                i = ve + 1;
-            } else if (c == '{') {
-                int depth = 0; int start = i;
-                while (i < json.length()) {
-                    if (json.charAt(i) == '{') depth++;
-                    else if (json.charAt(i) == '}') { depth--; if (depth == 0) { i++; break; } }
-                    i++;
-                }
-                map.put(key, parseJsonObject(json.substring(start, i)));
-            } else if (c == '[') {
-                int depth = 0; int start = i;
-                while (i < json.length()) {
-                    if (json.charAt(i) == '[') depth++;
-                    else if (json.charAt(i) == ']') { depth--; if (depth == 0) { i++; break; } }
-                    i++;
-                }
-                map.put(key, json.substring(start, i));
-            } else {
-                int start = i;
-                while (i < json.length() && json.charAt(i) != ','
-                       && json.charAt(i) != '}') i++;
-                String raw = json.substring(start, i).trim();
-                if (raw.equals("true"))       map.put(key, Boolean.TRUE);
-                else if (raw.equals("false")) map.put(key, Boolean.FALSE);
-                else if (raw.equals("null"))  map.put(key, null);
-                else {
-                    try { map.put(key, Double.parseDouble(raw)); }
-                    catch (NumberFormatException ex) { map.put(key, raw); }
-                }
-            }
-        }
-        return map;
+    static Map<String, Object> parseJsonObject(String json) throws JsonProcessingException {
+        return JSON.readValue(json, OBJECT);
     }
 
     public String getBaseUrl() { return baseUrl; }

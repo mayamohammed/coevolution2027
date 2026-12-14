@@ -86,12 +86,21 @@ public class ATLTransformationRunner {
 
 
 
-    private void simulateMigration(MigrationPlan plan, MigrationResult result) throws IOException {
+    private void simulateMigration(MigrationPlan plan, MigrationResult result) throws Exception {
         File src = new File(plan.getSourceModel());
         if (!src.exists())
             throw new FileNotFoundException("Source not found: " + plan.getSourceModel());
 
         String content = new String(Files.readAllBytes(src.toPath()), StandardCharsets.UTF_8);
+
+        File nestedOutput = new File(outputDir, src.getName().replace(".ecore", "_migrated.ecore"));
+        if (NestedEcoreMigration.run(plan, nestedOutput)) {
+            result.setOutputPath(nestedOutput.getAbsolutePath());
+            result.setTransformationType("EMF_SIMULATE");
+            result.setLinesIn(content.split("\n").length);
+            result.setLinesOut(Files.readAllLines(nestedOutput.toPath()).size());
+            return;
+        }
 
         v2Content = "";
         if (plan.getTargetModel() != null && !plan.getTargetModel().isBlank()) {
@@ -193,9 +202,11 @@ public class ATLTransformationRunner {
                 transformed = applyChangeClass(transformed, action);
 
             else if (action.startsWith("CHANGE REFERENCE")) {
-                if (action.contains("containment:"))
+                if (action.contains("target:"))
+                    transformed = applyReferenceTargetChange(transformed, action);
+                else if (action.contains("containment:"))
                     transformed = applyReferenceContainmentChange(transformed, action);
-                else
+                else if (action.contains("multiplicity:"))
                     transformed = applyReferenceMultiplicityChange(transformed, action);
             }
         }
@@ -358,16 +369,13 @@ public class ATLTransformationRunner {
                             className, attrName);
                     return content;
                 }
-                String eType = resolveAttrTypeFromV2(className, attrName);
-                String newAttribute =
-                        "    <eStructuralFeatures xsi:type=\"ecore:EAttribute\"\n" +
-                        "        name=\"" + attrName + "\"\n" +
-                        "        eType=\"" + eType + "\"/>\n";
-                System.out.printf("[ATL]   ADD ATTRIBUTE %s::%s (type=%s)%n",
-                        className, attrName, eType);
-                String updatedBlock = classBlock.replace("</eClassifiers>",
-                        newAttribute + "  </eClassifiers>");
-                return content.replace(classBlock, updatedBlock);
+                String declaration = findFeature(v2Content, className, attrName, "EAttribute");
+                if (declaration == null) {
+                    String type = resolveAttrTypeFromV2(className, attrName);
+                    declaration = "<eStructuralFeatures xsi:type=\"ecore:EAttribute\" name=\""
+                            + attrName + "\" eType=\"" + type + "\"/>";
+                }
+                return content.replace(classBlock, appendFeature(classBlock, declaration));
             } else {
                 System.out.printf("[ATL]   ADD ATTRIBUTE %s::%s â€” class not found, skipped%n",
                         className, attrName);
@@ -411,27 +419,29 @@ public class ATLTransformationRunner {
             System.out.printf("[ATL]   ADD REFERENCE %s::%s (copied from V2)%n", className, refName);
         }
 
-        String updatedBlock = classBlock.replace("</eClassifiers>",
-                newRef + "  </eClassifiers>");
-        return content.replace(classBlock, updatedBlock);
+        return content.replace(classBlock, appendFeature(classBlock, newRef));
+    }
+
+    private String appendFeature(String block, String declaration) {
+        String tail = "\n    " + declaration.trim() + "\n  </eClassifiers>";
+        if (block.endsWith("/>")) return block.substring(0, block.length() - 2) + ">" + tail;
+        return block.substring(0, block.lastIndexOf("</eClassifiers>")) + tail;
     }
 
     private String resolveReferenceFromV2(String className, String refName) {
-        if (v2Content == null || v2Content.isBlank()) return null;
-        String v2ClassBlock = extractEClassBlock(v2Content, className);
-        if (v2ClassBlock == null) return null;
+        return findFeature(v2Content, className, refName, "EReference");
+    }
 
-        Pattern tagPat = Pattern.compile("<eStructuralFeatures[\\s\\S]*?/>", Pattern.DOTALL);
-        Matcher tagM = tagPat.matcher(v2ClassBlock);
-        while (tagM.find()) {
-            String tag = tagM.group(0);
-            if (tag.contains("name=\"" + refName + "\"") && tag.contains("EReference"))
-                return "    " + tag.trim() + "\n";
+    private String findFeature(String ecore, String owner, String name, String type) {
+        if (ecore == null || ecore.isBlank()) return null;
+        String block = extractEClassBlock(ecore, owner);
+        if (block == null) return null;
+        Matcher matcher = featureDeclaration(name).matcher(block);
+        while (matcher.find()) {
+            if (matcher.group().contains("ecore:" + type)) return matcher.group();
         }
         return null;
     }
-
-
 
     private String applyChangeAttribute(String content, String action) {
 
@@ -610,32 +620,30 @@ public class ATLTransformationRunner {
         if (mSuper.find()) {
             String className = mSuper.group(1).trim();
             String newSupers = mSuper.group(2).trim();
-            if (!newSupers.isBlank()) {
-                String classBlock = extractEClassBlock(content, className);
-                if (classBlock != null) {
-                    StringBuilder superRef = new StringBuilder();
-                    for (String s : newSupers.split(",")) {
-                        String t = s.trim();
-                        if (!t.isEmpty()) {
-                            if (superRef.length() > 0) superRef.append(" ");
-                            superRef.append("#//").append(t);
-                        }
+            String classBlock = extractEClassBlock(content, className);
+            if (classBlock != null) {
+                StringBuilder superRef = new StringBuilder();
+                for (String s : newSupers.split(",")) {
+                    String t = s.trim();
+                    if (!t.isEmpty()) {
+                        if (superRef.length() > 0) superRef.append(" ");
+                        superRef.append("#//").append(t);
                     }
-                    String updated;
-                    if (classBlock.contains("eSuperTypes=")) {
-                        updated = classBlock.replaceFirst(
-                                "eSuperTypes=\"[^\"]*\"",
-                                "eSuperTypes=\"" + superRef + "\"");
-                    } else {
-                        updated = classBlock.replaceFirst(
-                                "(<eClassifiers\\b[^>]*\\bname=\""
-                                        + Pattern.quote(className) + "\")",
-                                "$1 eSuperTypes=\"" + superRef + "\"");
-                    }
-                    System.out.printf("[ATL]   CHANGE CLASS %s eSuperTypes -> %s%n",
-                            className, superRef);
-                    content = content.replace(classBlock, updated);
                 }
+                String updated;
+                if (classBlock.contains("eSuperTypes=")) {
+                    updated = classBlock.replaceFirst(
+                            "eSuperTypes=\"[^\"]*\"",
+                            "eSuperTypes=\"" + superRef + "\"");
+                } else {
+                    updated = classBlock.replaceFirst(
+                            "(<eClassifiers\\b[^>]*\\bname=\""
+                                    + Pattern.quote(className) + "\")",
+                            "$1 eSuperTypes=\"" + superRef + "\"");
+                }
+                System.out.printf("[ATL]   CHANGE CLASS %s eSuperTypes -> %s%n",
+                        className, superRef);
+                content = content.replace(classBlock, updated);
             }
         }
 
@@ -670,6 +678,18 @@ public class ATLTransformationRunner {
 
 
 
+    private String applyReferenceTargetChange(String content, String action) {
+        Matcher match = Pattern.compile("CHANGE REFERENCE\\s+(\\w+)::(\\w+)").matcher(action);
+        if (!match.find()) return content;
+        String owner = match.group(1);
+        String name = match.group(2);
+        String block = extractEClassBlock(content, owner);
+        String replacement = resolveReferenceFromV2(owner, name);
+        if (block == null || replacement == null) return content;
+        return content.replace(block, featureDeclaration(name).matcher(block).replaceFirst(
+                Matcher.quoteReplacement(replacement.trim())));
+    }
+
     private String applyReferenceMultiplicityChange(String content, String action) {
 
         Pattern p = Pattern.compile(
@@ -686,7 +706,7 @@ public class ATLTransformationRunner {
             if (classBlock != null) {
                 Pattern refPat = Pattern.compile(
                         "<eStructuralFeatures\\s+xsi:type=\"ecore:EReference\"" +
-                        "[\\s\\S]*?name=\"" + Pattern.quote(refName) + "\"[\\s\\S]*?/>",
+                        "[^>]*?name=\"" + Pattern.quote(refName) + "\"[^>]*?/>",
                         Pattern.DOTALL);
                 Matcher refM = refPat.matcher(classBlock);
                 if (refM.find()) {
@@ -766,42 +786,20 @@ public class ATLTransformationRunner {
     }
 
     private String extractEClassBlock(String content, String className) {
+        Pattern type = Pattern.compile("<eClassifiers\\b[^>]*\\bname=\"" + Pattern.quote(className)
+                + "\"[^>]*(?:/>|(?<!/)>(?:(?!</eClassifiers>)[\\s\\S])*</eClassifiers>)");
+        Matcher match = type.matcher(content);
+        return match.find() ? match.group() : null;
+    }
 
-        Pattern p = Pattern.compile(
-                "<eClassifiers\\b[^>]*\\bname=\"" + Pattern.quote(className) + "\"[^>]*>" +
-                "[\\s\\S]*?</eClassifiers>",
-                Pattern.DOTALL);
-        Matcher m = p.matcher(content);
-        if (m.find()) return m.group(0);
-
-        Pattern pSelf = Pattern.compile(
-                "<eClassifiers\\b[^>]*\\bname=\"" + Pattern.quote(className) + "\"[^>]*/>");
-        Matcher mSelf = pSelf.matcher(content);
-        if (mSelf.find()) return mSelf.group(0);
-
-        return null;
+    private Pattern featureDeclaration(String name) {
+        return Pattern.compile("<eStructuralFeatures\\b[^>]*\\bname=\"" + Pattern.quote(name)
+                + "\"[^>]*(?:/>|(?<!/)>(?:(?!</eStructuralFeatures>)[\\s\\S])*</eStructuralFeatures>)");
     }
 
     private String removeStructuralFeature(String classBlock, String featureName) {
-
-        Pattern p1 = Pattern.compile(
-                "\\s*<eStructuralFeatures\\s+xsi:type=\"ecore:EAttribute\"" +
-                "[\\s\\S]*?name=\"" + Pattern.quote(featureName) + "\"[\\s\\S]*?/>\\s*",
-                Pattern.DOTALL);
-        Matcher m1 = p1.matcher(classBlock);
-        if (m1.find()) return m1.replaceFirst("\n");
-
-        Pattern p2 = Pattern.compile(
-                "\\s*<eStructuralFeatures\\b[^>]*\\bname=\""
-                + Pattern.quote(featureName) + "\"[\\s\\S]*?/>\\s*",
-                Pattern.DOTALL);
-        Matcher m2 = p2.matcher(classBlock);
-        if (m2.find()) return m2.replaceFirst("\n");
-
-        return classBlock;
+        return featureDeclaration(featureName).matcher(classBlock).replaceFirst("");
     }
-
-
 
     private void runEclipseAtl(MigrationPlan plan, MigrationResult result) throws Exception {
         throw new UnsupportedOperationException(

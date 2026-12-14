@@ -64,6 +64,28 @@ public class PredictionService {
         private int nbSupertypeChanges;
         private int nsUriChanged;
 
+        private Integer classesV1, classesV2, attributesV1, attributesV2, referencesV1, referencesV2;
+
+        public void setClassesV1(int value) { classesV1 = value; }
+        public void setClassesV2(int value) { classesV2 = value; }
+        public void setAttributesV1(int value) { attributesV1 = value; }
+        public void setAttributesV2(int value) { attributesV2 = value; }
+        public void setReferencesV1(int value) { referencesV1 = value; }
+        public void setReferencesV2(int value) { referencesV2 = value; }
+
+        private void addCounts(Map<String, Object> map, String name, Integer before, Integer after,
+                               int added, int removed) {
+            int delta = added - removed;
+            int start = before != null ? before : after != null ? after - delta : removed;
+            int end = after != null ? after : start + delta;
+            if (start < 0 || end < 0) {
+                throw new IllegalArgumentException("Inconsistent " + name + " counts");
+            }
+            map.put("nb_" + name + "_v1", start);
+            map.put("nb_" + name + "_v2", end);
+            map.put("delta_" + name, end - start);
+        }
+
         public FeatureVector() {}
 
         public Map<String, Object> toMap() {
@@ -80,13 +102,9 @@ public class PredictionService {
             map.put("nb_abstract_changes",    nbAbstractChanges);
             map.put("nb_supertype_changes",   nbSupertypeChanges);
             map.put("nsuri_changed",          nsUriChanged);
-            int total = nbAddedClasses + nbRemovedClasses
-                      + nbAddedAttributes + nbRemovedAttributes
-                      + nbTypeChanges + nbAddedReferences
-                      + nbRemovedReferences + nbMultiplicityChanges
-                      + nbContainmentChanges + nbAbstractChanges
-                      + nbSupertypeChanges + nsUriChanged;
-            map.put("total_changes", total);
+            addCounts(map, "classes", classesV1, classesV2, nbAddedClasses, nbRemovedClasses);
+            addCounts(map, "attributes", attributesV1, attributesV2, nbAddedAttributes, nbRemovedAttributes);
+            addCounts(map, "references", referencesV1, referencesV2, nbAddedReferences, nbRemovedReferences);
             return map;
         }
 
@@ -157,6 +175,17 @@ public class PredictionService {
                                 ((Number) v).doubleValue());
                         }
                     });
+                }
+            }
+            if (r.probabilities == null && map.get("top3") instanceof List) {
+                r.probabilities = new HashMap<>();
+                for (Object entry : (List<?>) map.get("top3")) {
+                    if (!(entry instanceof Map)) continue;
+                    Map<?, ?> probability = (Map<?, ?>) entry;
+                    if (probability.get("label") != null && probability.get("confidence") instanceof Number) {
+                        r.probabilities.put(probability.get("label").toString(),
+                                ((Number) probability.get("confidence")).doubleValue());
+                    }
                 }
             }
             return r;

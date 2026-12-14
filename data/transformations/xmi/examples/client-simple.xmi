@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hospital:Customer xmlns:xmi="http://www.omg.org/XMI" xmlns:hospital="http://example.org/hospital"
+  xmi:version="2.0" id="C001" name="Salma" email="salma@example.org">
+  <orders orderNumber="O001" total="25.0">
+    <products sku="P001" label="Clavier" unitPrice="25.0"/>
+  </orders>
+</hospital:Customer>

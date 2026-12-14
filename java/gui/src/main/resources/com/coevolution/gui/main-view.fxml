@@ -6,66 +6,56 @@
 <BorderPane xmlns="http://javafx.com/javafx"
             xmlns:fx="http://javafx.com/fxml"
             fx:controller="com.coevolution.gui.MainController"
-            styleClass="root-pane"
+            styleClass="root-pane" stylesheets="@style.css"
             prefWidth="1280" prefHeight="800">
 
   <top>
-    <HBox styleClass="nav-bar" alignment="CENTER_LEFT" spacing="0">
-      <HBox alignment="CENTER" spacing="10" styleClass="nav-brand">
-        <Label text="&#x2B21;" styleClass="nav-logo"/>
-        <VBox spacing="0" alignment="CENTER_LEFT">
-          <Label text="METAMODEL COEVOLUTION" styleClass="nav-title"/>
-          <Label text="AI-Powered Migration Tool" styleClass="nav-subtitle"/>
-        </VBox>
+    <VBox>
+      <HBox styleClass="masthead" alignment="CENTER_LEFT" spacing="12">
+        <StackPane styleClass="brand-mark" minWidth="34" minHeight="34" maxHeight="34">
+          <Region styleClass="brand-symbol" minWidth="18" minHeight="20" maxWidth="18" maxHeight="20"/>
+        </StackPane>
+        <Label text="Metamodel Coevolution" styleClass="brand-title"/>
+        <Region HBox.hgrow="ALWAYS"/>
+        <Button text="AI Config" onAction="#onConfigureAI" styleClass="config-button">
+          <graphic>
+            <Region styleClass="button-icon, icon-config"/>
+          </graphic>
+        </Button>
+        <Label fx:id="lblApiStatus" text="API · Connecting" styleClass="api-status"/>
       </HBox>
-
-      <Region HBox.hgrow="ALWAYS"/>
-
-      <HBox spacing="8" alignment="CENTER" styleClass="nav-actions">
-        <Button text="&#x2699; AI Config"
-                styleClass="btn-nav-ghost"
-                onAction="#onConfigureAI"/>
-        <Separator orientation="VERTICAL" styleClass="nav-sep"/>
-        <Button text="&#x25BA; Run Analysis"
-                styleClass="btn-primary"
-                onAction="#onRunAnalysis"/>
-        <Button fx:id="btnRunMigration"
-                text="&#x1F680; Run Migration"
-                styleClass="btn-success"
-                onAction="#onRunMigration"
-                disable="true"/>
-        
-        <!-- ✅ NOUVEAU BOUTON : choisir dossier XMI V1 et appliquer ATL -->
-        <Button fx:id="btnApplyAtlOnFolder"
-                text="&#x1F4C2; Apply ATL on XMI V1"
-                styleClass="btn-xmi"
-                onAction="#onApplyAtlOnFolder"
-                disable="true"/>
-      </HBox>
-
-      <Region minWidth="16"/>
-
-      <HBox alignment="CENTER" styleClass="api-status-box" spacing="6">
-        <Label fx:id="lblApiStatus" text="&#x25CF; API" styleClass="api-dot-offline"/>
-      </HBox>
-    </HBox>
+      <FlowPane alignment="CENTER_LEFT" hgap="8" vgap="8" styleClass="action-bar">
+        <Button minWidth="145" text="Run Analysis" styleClass="primary-action" onAction="#onRunAnalysis">
+          <graphic>
+            <Region styleClass="button-icon, icon-analysis"/>
+          </graphic>
+        </Button>
+        <Button minWidth="155" fx:id="btnRunMigration" text="Run Migration" onAction="#onRunMigration" disable="true">
+          <graphic>
+            <Region styleClass="button-icon, icon-migration"/>
+          </graphic>
+        </Button>
+        <Button minWidth="207" fx:id="btnApplyAtlOnFolder" text="Migrate XMI V1 to V2" onAction="#onApplyAtlOnFolder" disable="true">
+          <graphic>
+            <Region styleClass="button-icon, icon-xmi"/>
+          </graphic>
+        </Button>
+        <Button minWidth="158" text="Vue graphique" onAction="#onShowMetamodelGraph">
+          <graphic>
+            <Region styleClass="button-icon, icon-graph"/>
+          </graphic>
+        </Button>
+        <Button minWidth="188" text="Voir le code Ecore" onAction="#onShowMetamodelCode">
+          <graphic>
+            <Region styleClass="button-icon, icon-code"/>
+          </graphic>
+        </Button>
+      </FlowPane>
+    </VBox>
   </top>
 
   <center>
-    <VBox spacing="0">
-
-      <HBox styleClass="file-bar" spacing="0">
-        <HBox styleClass="file-chip" spacing="8" alignment="CENTER_LEFT" HBox.hgrow="ALWAYS">
-          <Label text="V1 SOURCE" styleClass="chip-label-v1"/>
-          <Label fx:id="lblM1Title" text="No file loaded" styleClass="chip-file" HBox.hgrow="ALWAYS"/>
-        </HBox>
-        <Separator orientation="VERTICAL" styleClass="file-sep"/>
-        <HBox styleClass="file-chip" spacing="8" alignment="CENTER_LEFT" HBox.hgrow="ALWAYS">
-          <Label text="V2 TARGET" styleClass="chip-label-v2"/>
-          <Label fx:id="lblM2Title" text="No file loaded" styleClass="chip-file" HBox.hgrow="ALWAYS"/>
-        </HBox>
-      </HBox>
-
+    <VBox styleClass="workspace">
       <SplitPane orientation="VERTICAL"
                  VBox.vgrow="ALWAYS"
                  dividerPositions="0.45"
@@ -77,28 +67,32 @@
 
           <VBox styleClass="panel-card" spacing="0">
             <HBox styleClass="panel-header" alignment="CENTER_LEFT" spacing="8">
-              <Label text="&#x25C8;" styleClass="panel-icon-v1"/>
-              <Label text="Source Metamodel" styleClass="panel-title"/>
-              <Region HBox.hgrow="ALWAYS"/>
-              <Button fx:id="btnLoadV1"
-                      text="&#x1F4C2; Source V1"
-                      styleClass="btn-header-v1"
-                      onAction="#onLoadV1"/>
               <Label text="V1" styleClass="badge-v1"/>
+              <VBox spacing="2" HBox.hgrow="ALWAYS">
+                <Label text="Source metamodel" styleClass="panel-title"/>
+                <Label fx:id="lblM1Title" text="No file loaded" styleClass="filename"/>
+              </VBox>
+              <Button fx:id="btnLoadV1" text="Load Ecore…" onAction="#onLoadV1">
+                <graphic>
+                  <Region styleClass="button-icon, icon-folder"/>
+                </graphic>
+              </Button>
             </HBox>
             <TreeView fx:id="tvM1" VBox.vgrow="ALWAYS" styleClass="tree-view-dark"/>
           </VBox>
 
           <VBox styleClass="panel-card" spacing="0">
             <HBox styleClass="panel-header" alignment="CENTER_LEFT" spacing="8">
-              <Label text="&#x25C8;" styleClass="panel-icon-v2"/>
-              <Label text="Target Metamodel" styleClass="panel-title"/>
-              <Region HBox.hgrow="ALWAYS"/>
-              <Button fx:id="btnLoadV2"
-                      text="&#x1F4C2; Target V2"
-                      styleClass="btn-header-v2"
-                      onAction="#onLoadV2"/>
               <Label text="V2" styleClass="badge-v2"/>
+              <VBox spacing="2" HBox.hgrow="ALWAYS">
+                <Label text="Target metamodel" styleClass="panel-title"/>
+                <Label fx:id="lblM2Title" text="No file loaded" styleClass="filename"/>
+              </VBox>
+              <Button fx:id="btnLoadV2" text="Load Ecore…" onAction="#onLoadV2">
+                <graphic>
+                  <Region styleClass="button-icon, icon-folder"/>
+                </graphic>
+              </Button>
             </HBox>
             <TreeView fx:id="tvM2" VBox.vgrow="ALWAYS" styleClass="tree-view-dark"/>
           </VBox>
@@ -160,7 +154,7 @@
                    styleClass="result-tabs"
                    tabClosingPolicy="UNAVAILABLE">
 
-            <Tab text="  Deltas  " styleClass="tab-item">
+            <Tab text="Deltas" styleClass="tab-item">
               <VBox spacing="0" VBox.vgrow="ALWAYS">
                 <TableView fx:id="tblDeltas"
                            VBox.vgrow="ALWAYS"
@@ -171,13 +165,13 @@
                     <TableColumn fx:id="colDeltaDetails" text="DETAILS" prefWidth="700"/>
                   </columns>
                   <placeholder>
-                    <Label text="Run Analysis to see deltas here..." styleClass="table-placeholder"/>
+                    <Label text="Load both metamodels and run an analysis to compare changes." styleClass="table-placeholder"/>
                   </placeholder>
                 </TableView>
               </VBox>
             </Tab>
 
-            <Tab text="  AI Summary  " styleClass="tab-item">
+            <Tab text="AI Summary" styleClass="tab-item">
               <VBox spacing="0" styleClass="ai-panel" VBox.vgrow="ALWAYS">
                 <TextArea fx:id="taAiSummary"
                           VBox.vgrow="ALWAYS"
@@ -188,7 +182,7 @@
               </VBox>
             </Tab>
 
-            <Tab text="  Migration  " styleClass="tab-item">
+            <Tab text="Migration" styleClass="tab-item">
               <VBox spacing="12" styleClass="migration-panel" VBox.vgrow="ALWAYS">
                 <padding>
                   <Insets top="12" right="12" bottom="12" left="12"/>
@@ -196,43 +190,64 @@
 
                 <HBox spacing="8" alignment="CENTER_LEFT">
                   <Button fx:id="btnOpenOutput"
-                          text="&#x1F4C4; Open Output .ecore"
+                          text="Open Output .ecore"
                           styleClass="btn-file"
                           onAction="#onOpenOutputEcore"
                           disable="true"/>
                   <Button fx:id="btnOpenReportJson"
-                          text="&#x1F4CB; Report JSON"
+                          text="Report JSON"
                           styleClass="btn-file"
                           onAction="#onOpenReportJson"
                           disable="true"/>
                   <Button fx:id="btnOpenReportCsv"
-                          text="&#x1F4CA; Report CSV"
+                          text="Report CSV"
                           styleClass="btn-file"
                           onAction="#onOpenReportCsv"
                           disable="true"/>
                   <Button fx:id="btnOpenOutputDir"
-                          text="&#x1F4C1; Open Folder"
+                          text="Open Folder"
                           styleClass="btn-file"
                           onAction="#onOpenOutputFolder"
                           disable="true"/>
                   <Button fx:id="btnOpenAtlFile"
-                          text="&#x2699; Open ATL"
+                          text="Open ATL"
                           styleClass="btn-file"
                           onAction="#onOpenAtlFile"
                           disable="true"/>
                  <Button fx:id="btnOpenXmiV2Folder"
-        text="&#x1F4C2; Open XMI V2"
+        text="Open XMI V2"
         styleClass="btn-file"
         onAction="#onOpenXmiV2Folder"
         disable="true"/>
                 </HBox>
 
-                <TextArea fx:id="taMigrationResult"
-                          VBox.vgrow="ALWAYS"
-                          editable="false"
-                          wrapText="true"
-                          styleClass="migration-textarea"
-                          promptText="Run Migration to see results here..."/>
+                <TabPane fx:id="migrationDetails" VBox.vgrow="ALWAYS" tabClosingPolicy="UNAVAILABLE">
+                  <Tab text="Report">
+                    <TextArea fx:id="taMigrationResult"
+                              editable="false" wrapText="true"
+                              styleClass="migration-textarea"
+                              promptText="Run Migration to see results here..."/>
+                  </Tab>
+                  <Tab fx:id="xmiComparisonTab" text="XMI V1 / V2" disable="true">
+                    <VBox spacing="8">
+                      <padding><Insets top="8" right="8" bottom="8" left="8"/></padding>
+                      <ComboBox fx:id="xmiFiles" maxWidth="Infinity" promptText="Select an XMI file"
+                                accessibleText="XMI file to compare" onAction="#onSelectXmiFile"/>
+                      <SplitPane VBox.vgrow="ALWAYS" dividerPositions="0.5">
+                        <VBox spacing="4">
+                          <Label text="XMI V1 · Source" styleClass="panel-title"/>
+                          <TreeView fx:id="xmiSourceTree" VBox.vgrow="ALWAYS" styleClass="tree-view-dark"
+                                    accessibleText="Source XMI objects and values"/>
+                        </VBox>
+                        <VBox spacing="4">
+                          <Label text="XMI V2 · Migrated" styleClass="panel-title"/>
+                          <TreeView fx:id="xmiTargetTree" VBox.vgrow="ALWAYS" styleClass="tree-view-dark"
+                                    accessibleText="Migrated XMI objects and values"/>
+                        </VBox>
+                      </SplitPane>
+                    </VBox>
+                  </Tab>
+                </TabPane>
               </VBox>
             </Tab>
 
@@ -245,11 +260,12 @@
 
   <bottom>
     <HBox styleClass="status-bar" alignment="CENTER_LEFT" spacing="12">
-      <Label text="&#x2B21;" styleClass="status-icon"/>
+
       <Label fx:id="lblStatusBar"
              text="Ready"
              styleClass="status-text"
              HBox.hgrow="ALWAYS"/>
+      <Region HBox.hgrow="ALWAYS"/>
       <Label text="v1.0.0" styleClass="status-version"/>
     </HBox>
   </bottom>

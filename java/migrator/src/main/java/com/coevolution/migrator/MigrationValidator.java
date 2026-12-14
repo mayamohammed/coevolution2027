@@ -2,6 +2,16 @@ package com.coevolution.migrator;
 
 import com.coevolution.migrator.ATLTransformationRunner.MigrationResult;
 
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.common.util.EList;
+import org.eclipse.emf.ecore.EClass;
+import org.eclipse.emf.ecore.ENamedElement;
+import org.eclipse.emf.ecore.EPackage;
+import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
+import org.eclipse.emf.ecore.util.EcoreUtil;
+import org.eclipse.emf.ecore.xmi.impl.EcoreResourceFactoryImpl;
+
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -34,15 +44,50 @@ public class MigrationValidator {
                     StandardCharsets.UTF_8
             );
 
-            validateContent(content, vr, result);
+            if (!"EMF_SIMULATE".equals(result.getTransformationType())) validateContent(content, vr, result);
+            if (result.getPlan() != null && result.getPlan().getTargetModel() != null
+                    && !result.getPlan().getTargetModel().isBlank()) {
+                var resources = new ResourceSetImpl();
+                resources.getResourceFactoryRegistry().getExtensionToFactoryMap()
+                        .put("ecore", new EcoreResourceFactoryImpl());
+                var actual = resources.getResource(URI.createFileURI(new File(outPath).getAbsolutePath()), true);
+                var expected = resources.getResource(URI.createFileURI(
+                        new File(result.getPlan().getTargetModel()).getAbsolutePath()), true);
+                normalizeDeclarationOrder(actual);
+                normalizeDeclarationOrder(expected);
+                if (!actual.getErrors().isEmpty() || !expected.getErrors().isEmpty()
+                        || !EcoreUtil.equals(actual.getContents(), expected.getContents())) {
+                    vr.addError("The migrated Ecore structure differs from the target metamodel.");
+                }
+            }
 
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             vr.setValid(false);
             vr.addError("Cannot read output file: " + e.getMessage());
         }
 
         vr.setValid(vr.getErrors().isEmpty());
         return vr;
+    }
+
+    private void normalizeDeclarationOrder(Resource resource) {
+        var objects = resource.getAllContents();
+        while (objects.hasNext()) {
+            var object = objects.next();
+            if (object instanceof EPackage) {
+                sortByName(((EPackage) object).getEClassifiers());
+            } else if (object instanceof EClass) {
+                sortByName(((EClass) object).getEStructuralFeatures());
+            }
+        }
+    }
+
+    private <T extends ENamedElement> void sortByName(EList<T> declarations) {
+        List<T> ordered = new ArrayList<>(declarations);
+        ordered.sort(Comparator.comparing(ENamedElement::getName, Comparator.nullsFirst(String::compareTo)));
+        for (int index = 0; index < ordered.size(); index++) {
+            if (declarations.get(index) != ordered.get(index)) declarations.move(index, ordered.get(index));
+        }
     }
 
     public List<ValidationResult> validateBatch(List<MigrationResult> results) {

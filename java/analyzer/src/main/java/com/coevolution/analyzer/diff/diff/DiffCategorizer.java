@@ -1,5 +1,6 @@
 package com.coevolution.analyzer.diff.diff;
 
+import com.coevolution.core.EcoreNames;
 import com.coevolution.analyzer.diff.comparator.MetamodelComparator;
 import com.coevolution.analyzer.diff.model.DiffDelta;
 import org.eclipse.emf.ecore.*;
@@ -14,6 +15,18 @@ public class DiffCategorizer {
                                       MetamodelComparator.Snapshot s2) {
         List<DiffDelta> deltas = new ArrayList<>();
 
+        for (String path : s2.packages.keySet()) {
+            if (!path.isEmpty() && !s1.packages.containsKey(path)) {
+                deltas.add(new DiffDelta(DiffDelta.Kind.ADD, DiffDelta.ElementType.PACKAGE,
+                        path.substring(0, path.length() - 1), "EPackage added"));
+            }
+        }
+        for (String path : s1.packages.keySet()) {
+            if (!path.isEmpty() && !s2.packages.containsKey(path)) {
+                deltas.add(new DiffDelta(DiffDelta.Kind.DELETE, DiffDelta.ElementType.PACKAGE,
+                        path.substring(0, path.length() - 1), "EPackage removed"));
+            }
+        }
         for (String name : s2.classes.keySet())
             if (!s1.classes.containsKey(name))
                 deltas.add(new DiffDelta(DiffDelta.Kind.ADD,
@@ -33,46 +46,34 @@ public class DiffCategorizer {
         Set<String> matchedAdded   = new LinkedHashSet<>();
         Set<String> matchedDeleted = new LinkedHashSet<>();
 
-        for (String addedKey : rawAdded) {
-            EStructuralFeature addedF = s2.features.get(addedKey);
-            if (!(addedF instanceof EAttribute)) continue;
-
-            String addedClass = classOf(addedKey);
-            String addedName  = nameOf(addedKey);
-            String bestKey    = null;
-            double bestScore  = 0.0;
-
-            for (String deletedKey : rawDeleted) {
-                if (matchedDeleted.contains(deletedKey)) continue;
-                EStructuralFeature deletedF = s1.features.get(deletedKey);
-                if (!(deletedF instanceof EAttribute)) continue;
-
-                String deletedClass = classOf(deletedKey);
-                String deletedName  = nameOf(deletedKey);
-
-                if (!addedClass.equalsIgnoreCase(deletedClass)) continue;
-
-                if (addedName.equalsIgnoreCase(deletedName)) continue;
-
-                double score = combinedScore(deletedName, addedName,
-                        (EAttribute) deletedF, (EAttribute) addedF);
-
-                if (score >= RENAME_THRESHOLD && score > bestScore) {
-                    bestScore = score;
-                    bestKey   = deletedKey;
-                }
+        // Accept a rename only when both ends select each other uniquely.
+        Map<String, Map<String, Double>> scores = new LinkedHashMap<>();
+        Map<String, Map<String, Double>> reverse = new LinkedHashMap<>();
+        for (String added : rawAdded) {
+            if (!(s2.features.get(added) instanceof EAttribute)) continue;
+            EAttribute target = (EAttribute) s2.features.get(added);
+            for (String deleted : rawDeleted) {
+                if (!(s1.features.get(deleted) instanceof EAttribute)) continue;
+                EAttribute source = (EAttribute) s1.features.get(deleted);
+                if (!classOf(added).equals(classOf(deleted))
+                        || source.isMany() != target.isMany()
+                        || source.getEType() == null || target.getEType() == null
+                        || !Objects.equals(source.getEType().getName(), target.getEType().getName())) continue;
+                double score = nameOf(added).equalsIgnoreCase(nameOf(deleted)) ? 1.0
+                        : combinedScore(nameOf(deleted), nameOf(added), source, target);
+                if (score < RENAME_THRESHOLD) continue;
+                scores.computeIfAbsent(added, k -> new LinkedHashMap<>()).put(deleted, score);
+                reverse.computeIfAbsent(deleted, k -> new LinkedHashMap<>()).put(added, score);
             }
-
-            if (bestKey != null) {
-                String renameLabel = bestKey + " -> " + addedKey;
-                deltas.add(new DiffDelta(DiffDelta.Kind.RENAME,
-                        DiffDelta.ElementType.ATTRIBUTE, renameLabel,
-                        "Attribute renamed (score=" + String.format("%.2f", bestScore) + ")"));
-                matchedAdded.add(addedKey);
-                matchedDeleted.add(bestKey);
-                System.out.println("[DIFF] RENAME " + renameLabel
-                        + " (score=" + String.format("%.2f", bestScore) + ")");
-            }
+        }
+        for (var entry : scores.entrySet()) {
+            String added = entry.getKey();
+            String deleted = uniqueBest(entry.getValue());
+            if (deleted == null || !added.equals(uniqueBest(reverse.get(deleted)))) continue;
+            deltas.add(new DiffDelta(DiffDelta.Kind.RENAME, DiffDelta.ElementType.ATTRIBUTE,
+                    deleted + " -> " + added, "Attribute renamed"));
+            matchedAdded.add(added);
+            matchedDeleted.add(deleted);
         }
 
         for (String key : rawAdded) {
@@ -90,15 +91,87 @@ public class DiffCategorizer {
             deltas.add(new DiffDelta(DiffDelta.Kind.DELETE, t, key, "Feature removed"));
         }
 
+        for (var entry : s1.packages.entrySet()) {
+            var target = s2.packages.get(entry.getKey());
+            var source = entry.getValue();
+            if (target != null && !Objects.equals(source.getNsURI(), target.getNsURI())) {
+                String name = entry.getKey().isEmpty() ? target.getName()
+                        : entry.getKey().substring(0, entry.getKey().length() - 1);
+                deltas.add(new DiffDelta(DiffDelta.Kind.CHANGE, DiffDelta.ElementType.PACKAGE,
+                        name, "nsURI: " + source.getNsURI() + " -> " + target.getNsURI()));
+            }
+        }
+        for (var entry : s1.classes.entrySet()) {
+            EClass before = entry.getValue();
+            EClass after = s2.classes.get(entry.getKey());
+            if (after == null) continue;
+            if (before.isAbstract() != after.isAbstract()) {
+                deltas.add(new DiffDelta(DiffDelta.Kind.CHANGE, DiffDelta.ElementType.CLASS,
+                        entry.getKey(), "abstract: " + before.isAbstract() + " -> " + after.isAbstract()));
+            }
+            var oldParents = before.getESuperTypes().stream().map(EcoreNames::classifier).collect(java.util.stream.Collectors.toList());
+            var newParents = after.getESuperTypes().stream().map(EcoreNames::classifier).collect(java.util.stream.Collectors.toList());
+            if (!oldParents.equals(newParents)) {
+                deltas.add(new DiffDelta(DiffDelta.Kind.CHANGE, DiffDelta.ElementType.CLASS,
+                        entry.getKey(), "supertypes: " + oldParents + " -> " + newParents));
+            }
+        }
+
+        for (var entry : s1.features.entrySet()) {
+            String key = entry.getKey();
+            EStructuralFeature before = entry.getValue();
+            EStructuralFeature after = s2.features.get(key);
+            if (before instanceof EAttribute && after instanceof EAttribute) {
+                String from = before.getEType() == null ? null : EcoreNames.classifier(before.getEType());
+                String to = after.getEType() == null ? null : EcoreNames.classifier(after.getEType());
+                if (from != null && to != null && !from.equals(to)) {
+                    deltas.add(new DiffDelta(DiffDelta.Kind.CHANGE, DiffDelta.ElementType.ATTRIBUTE,
+                            key, "type: " + from + " -> " + to));
+                }
+            } else if (before instanceof EReference && after instanceof EReference) {
+                EClass oldTarget = ((EReference) before).getEReferenceType();
+                EClass newTarget = ((EReference) after).getEReferenceType();
+                if (oldTarget != null && newTarget != null && !EcoreNames.classifier(oldTarget).equals(EcoreNames.classifier(newTarget))) {
+                    deltas.add(new DiffDelta(DiffDelta.Kind.CHANGE, DiffDelta.ElementType.REFERENCE,
+                            key, "target: " + EcoreNames.classifier(oldTarget) + " -> " + EcoreNames.classifier(newTarget)));
+                }
+                boolean oldContainment = ((EReference) before).isContainment();
+                boolean newContainment = ((EReference) after).isContainment();
+                if (oldContainment != newContainment) {
+                    deltas.add(new DiffDelta(DiffDelta.Kind.CHANGE, DiffDelta.ElementType.REFERENCE,
+                            key, "containment: " + oldContainment + " -> " + newContainment));
+                }
+                if (before.getLowerBound() != after.getLowerBound()
+                        || before.getUpperBound() != after.getUpperBound()) {
+                    String detail = String.format("multiplicity: [%d,%d] -> [%d,%d]",
+                            before.getLowerBound(), before.getUpperBound(),
+                            after.getLowerBound(), after.getUpperBound());
+                    deltas.add(new DiffDelta(DiffDelta.Kind.CHANGE, DiffDelta.ElementType.REFERENCE,
+                            key, detail));
+                }
+            }
+        }
+
         return deltas;
     }
 
+
+    private static String uniqueBest(Map<String, Double> candidates) {
+        double best = Collections.max(candidates.values());
+        String winner = null;
+        for (var entry : candidates.entrySet()) {
+            if (entry.getValue() != best) continue;
+            if (winner != null) return null;
+            winner = entry.getKey();
+        }
+        return winner;
+    }
 
     private double combinedScore(String nameA, String nameB,
             EAttribute fa, EAttribute fb) {
         if (nameA == null || nameB == null) return 0.0;
 
-        String a = nameA.toLowerCase(), b = nameB.toLowerCase();
+        String a = nameA.toLowerCase(Locale.ROOT), b = nameB.toLowerCase(Locale.ROOT);
 
         if (a.contains(b) || b.contains(a)) return 0.0;
 
@@ -129,7 +202,7 @@ public class DiffCategorizer {
 
     private double similarity(String a, String b) {
         if (a == null || b == null) return 0.0;
-        a = a.toLowerCase(); b = b.toLowerCase();
+        a = a.toLowerCase(Locale.ROOT); b = b.toLowerCase(Locale.ROOT);
         if (a.equals(b)) return 1.0;
         int maxLen = Math.max(a.length(), b.length());
         if (maxLen == 0) return 1.0;

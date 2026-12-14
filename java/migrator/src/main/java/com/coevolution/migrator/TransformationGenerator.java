@@ -72,17 +72,15 @@ public class TransformationGenerator {
         File   atlFile    = new File(dir, atlFileName);
         String moduleName = atlFileName.replace(".atl", "");
 
-        String h1Alias = extractNsPrefix(sourceModelPath);
-        String h2Alias = extractNsPrefix(targetModelPath);
+        var sourcePackage = loadPackage(sourceModelPath);
+        var targetPackage = loadPackage(targetModelPath);
+        String h1Alias = sourcePackage.getNsPrefix();
+        String h2Alias = targetPackage.getNsPrefix();
         if (h1Alias == null || h1Alias.isBlank()) h1Alias = "H1";
         if (h2Alias == null || h2Alias.isBlank()) h2Alias = "H2";
-
-        String v2NsUri = extractNsUri(targetModelPath);
+        String v2NsUri = targetPackage.getNsURI();
         if (v2NsUri == null || v2NsUri.isBlank()) {
-            String base = new File(targetModelPath).getName()
-                    .replace(".ecore", "").replaceAll("_v[0-9]+$", "");
-            v2NsUri = "http://example.org/" + base + "/v2";
-            System.out.println("[TG] extractNsUri fallback = " + v2NsUri);
+            throw new IllegalArgumentException("Target EPackage has no nsURI: " + targetModelPath);
         }
 
         String atlContent = buildAtl(predictionLabel, moduleName, info,
@@ -109,8 +107,7 @@ public class TransformationGenerator {
             System.out.println("[TG] File written: " + atlFile.exists()
                     + " (" + atlFile.length() + " bytes)");
         } catch (IOException ex) {
-            System.err.println("[TG] ERROR writing ATL file");
-            ex.printStackTrace();
+            throw new java.io.UncheckedIOException("Cannot write ATL file " + atlFile, ex);
         }
 
         String outputPath = new File(sourceModelPath)
@@ -136,6 +133,13 @@ public class TransformationGenerator {
                 new File(outputPath).getName(),
                 atlFileName, v2NsUri);
 
+        for (String raw : safeDeltas) {
+            String action = raw.trim();
+            if (action.startsWith("ADD PACKAGE ") || action.startsWith("DELETE PACKAGE ")) {
+                plan.addAction(beforePipe(action));
+            }
+        }
+
         for (String removedClass : info.removedClasses)
             plan.addAction("DELETE CLASS " + removedClass);
         for (String removedAttr : info.removedAttrs)
@@ -151,6 +155,11 @@ public class TransformationGenerator {
         for (Map.Entry<String, String> e : info.renames.entrySet())
             plan.addAction("RENAME ATTRIBUTE " + e.getKey() + " -> " + e.getValue());
 
+        for (String delta : safeDeltas) {
+            String action = delta.trim();
+            if (action.startsWith("CHANGE ")) plan.addAction(action);
+        }
+
         System.out.println("[PLAN] actions=" + plan.getActions().size()
                 + " v2NsUri=" + plan.getV2NsUri());
         for (String a : plan.getActions())
@@ -159,37 +168,12 @@ public class TransformationGenerator {
         return plan;
     }
 
-    private String extractNsUri(String ecorePath) {
-        System.out.println("[TG] extractNsUri path   = " + ecorePath);
+    private org.eclipse.emf.ecore.EPackage loadPackage(String path) {
         try {
-            java.nio.file.Path p = java.nio.file.Paths.get(ecorePath);
-            System.out.println("[TG] extractNsUri exists = " + java.nio.file.Files.exists(p));
-            String content = new String(java.nio.file.Files.readAllBytes(p),
-                    java.nio.charset.StandardCharsets.UTF_8);
-            java.util.regex.Matcher m = java.util.regex.Pattern
-                    .compile("nsURI\\s*=\\s*\"([^\"]+)\"")
-                    .matcher(content);
-            if (m.find()) {
-                System.out.println("[TG] extractNsUri found  = " + m.group(1));
-                return m.group(1);
-            }
-            System.out.println("[TG] extractNsUri found  = (not found)");
-        } catch (Exception e) {
-            System.err.println("[TG] extractNsUri error  = " + e.getMessage());
+            return new EcoreModelIndex(new File(path)).getRootPackage();
+        } catch (Exception error) {
+            throw new IllegalArgumentException("Cannot load EPackage: " + path, error);
         }
-        return "";
-    }
-
-    private String extractNsPrefix(String ecorePath) {
-        try {
-            String content = new String(Files.readAllBytes(Paths.get(ecorePath)),
-                    StandardCharsets.UTF_8);
-            java.util.regex.Matcher m = java.util.regex.Pattern
-                    .compile("nsPrefix\\s*=\\s*\"([^\"]+)\"")
-                    .matcher(content);
-            if (m.find()) return m.group(1);
-        } catch (Exception ignored) {}
-        return "";
     }
 
     private String buildAtl(String label, String mod, DeltaInfo info,
@@ -304,7 +288,7 @@ public class TransformationGenerator {
 
     private void buildRemoveRef(StringBuilder sb, DeltaInfo info, String mm1, String mm2) {
         sb.append("helper def : refsToRemove : Set(String) = ")
-          .append(toSet(info.removedRefs)).append(";\n\n");
+          .append(toSet(info.removedRefs.stream().map(this::last).collect(java.util.stream.Collectors.toList()))).append(";\n\n");
         copyPackage(sb, false, mm1, mm2);
         sb.append("rule CopyEClass {\n");
         sb.append("    from s : ").append(mm1).append("!EClass\n");
@@ -381,7 +365,7 @@ public class TransformationGenerator {
         sb.append("helper def : attrsToRemove   : Set(String)        = ")
           .append(toSet(info.removedAttrs)).append(";\n");
         sb.append("helper def : refsToRemove    : Set(String)        = ")
-          .append(toSet(info.removedRefs)).append(";\n");
+          .append(toSet(info.removedRefs.stream().map(this::last).collect(java.util.stream.Collectors.toList()))).append(";\n");
         sb.append("helper def : renameMap       : Map(String,String) = ")
           .append(toMap(info.renames)).append(";\n\n");
 
@@ -505,10 +489,10 @@ public class TransformationGenerator {
         for (String raw : deltas) {
             String d = raw.trim();
             if (d.startsWith("ADD CLASS "))
-                info.addedClasses.add(clean(d, "ADD CLASS "));
+                info.addedClasses.add(beforePipe(clean(d, "ADD CLASS ")));
             else if (d.startsWith("DELETE CLASS ") || d.startsWith("REMOVE CLASS "))
-                info.removedClasses.add(d.startsWith("DELETE CLASS ")
-                        ? clean(d, "DELETE CLASS ") : clean(d, "REMOVE CLASS "));
+                info.removedClasses.add(beforePipe(d.startsWith("DELETE CLASS ")
+                        ? clean(d, "DELETE CLASS ") : clean(d, "REMOVE CLASS ")));
             else if (d.startsWith("ADD ATTRIBUTE "))
                 info.addedAttrs.add(beforePipe(clean(d, "ADD ATTRIBUTE ")));
             else if (d.startsWith("DELETE ATTRIBUTE ") || d.startsWith("REMOVE ATTRIBUTE "))
@@ -519,9 +503,9 @@ public class TransformationGenerator {
                 if (p.length == 2) info.renames.put(
                         beforePipe(p[0].trim()), beforePipe(p[1].trim()));
             } else if (d.startsWith("ADD REFERENCE "))
-                info.addedRefs.add(last(clean(d, "ADD REFERENCE ")));
+                info.addedRefs.add(beforePipe(clean(d, "ADD REFERENCE ")));
             else if (d.startsWith("DELETE REFERENCE ") || d.startsWith("REMOVE REFERENCE "))
-                info.removedRefs.add(last(d.startsWith("DELETE REFERENCE ")
+                info.removedRefs.add(beforePipe(d.startsWith("DELETE REFERENCE ")
                         ? clean(d, "DELETE REFERENCE ") : clean(d, "REMOVE REFERENCE ")));
             else if (d.startsWith("CHANGE REFERENCE ")) {
                 String det = detail(d);

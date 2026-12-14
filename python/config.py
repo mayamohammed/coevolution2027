@@ -1,4 +1,5 @@
-from pathlib import Path 
+from pathlib import Path
+import os
 import pandas as pd 
 
 BASE_DIR =Path (__file__ ).resolve ().parent 
@@ -6,8 +7,9 @@ PROJECT_ROOT =BASE_DIR .parent
 
 DATA_DIR =PROJECT_ROOT /"data"
 DATASET_DIR =DATA_DIR /"ml_final"
-MODELS_ML_DIR =DATA_DIR /"models-ml"
-REPORTS_DIR =DATA_DIR /"reports"
+RUNTIME_DIR = os.environ.get("COEVOLUTION_RUNTIME_DIR")
+MODELS_ML_DIR = Path(RUNTIME_DIR) / "models" if RUNTIME_DIR else DATA_DIR / "models-ml"
+REPORTS_DIR = Path(RUNTIME_DIR) / "reports" if RUNTIME_DIR else DATA_DIR / "reports"
 
 DATASET_ALL =DATASET_DIR /"features_all.csv"
 DATASET_TRAIN =DATASET_DIR /"train.csv"
@@ -17,7 +19,7 @@ CLASSIFIER_PATH =MODELS_ML_DIR /"classifier_v1.pkl"
 METADATA_PATH =MODELS_ML_DIR /"classifier_v1_metadata.json"
 
 FLASK_HOST ="localhost"
-FLASK_PORT =5000 
+FLASK_PORT = int(os.environ.get("COEVOLUTION_PORT", "5000"))
 
 ACCURACY_THRESHOLD =0.85 
 CONFIDENCE_THRESHOLD =0.80 

@@ -13,10 +13,8 @@
     <top>
         <HBox styleClass="dialog-header" alignment="CENTER_LEFT" spacing="12">
             <padding><Insets top="14" right="20" bottom="14" left="20"/></padding>
-            <Label text="✦" styleClass="ai-card-icon"/>
-            <Label text="RAPPORT COMPLET — AI CLASSIFICATION" styleClass="dialog-title"/>
+            <Label text="Rapport de classification IA" styleClass="dialog-title"/>
             <Pane HBox.hgrow="ALWAYS"/>
-            <Button text="✕ Fermer" onAction="#onClose" styleClass="btn-close-dialog"/>
         </HBox>
     </top>
 
@@ -37,9 +35,9 @@
             <padding><Insets top="12" right="20" bottom="12" left="20"/></padding>
             <Label fx:id="lblDownloadStatus" text="" styleClass="download-status"/>
             <Pane HBox.hgrow="ALWAYS"/>
-            <Button text="⬇  Télécharger .txt"  onAction="#onDownloadTxt"  styleClass="tb-btn"/>
-            <Button text="⬇  Télécharger .json" onAction="#onDownloadJson" styleClass="tb-btn"/>
-            <Button text="✕ Fermer"             onAction="#onClose"        styleClass="btn-close-dialog"/>
+            <Button text="Télécharger .txt"  onAction="#onDownloadTxt"  styleClass="tb-btn"/>
+            <Button text="Télécharger .json" onAction="#onDownloadJson" styleClass="tb-btn"/>
+            <Button text="Fermer"             onAction="#onClose"        styleClass="btn-close-dialog"/>
         </HBox>
     </bottom>
 

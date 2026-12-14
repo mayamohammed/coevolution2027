@@ -5,14 +5,16 @@ sys .path .insert (0 ,str (Path (__file__ ).resolve ().parent .parent ))
 import numpy as np 
 import joblib 
 import json 
-import warnings 
+import warnings
+import re
 from sklearn .ensemble import RandomForestClassifier 
 from sklearn .preprocessing import LabelEncoder 
-from sklearn .metrics import classification_report ,accuracy_score 
-from sklearn .model_selection import train_test_split 
+from sklearn.metrics import classification_report, accuracy_score, f1_score
+from sklearn.utils.class_weight import compute_sample_weight
+from sklearn.model_selection import GroupShuffleSplit
 from xgboost import XGBClassifier 
 from config import (
-DATASET_TRAIN ,DATASET_VAL ,DATASET_ALL ,
+DATASET_ALL,
 MODELS_ML_DIR ,REPORTS_DIR ,read_csv 
 )
 
@@ -36,17 +38,34 @@ print ("="*55 )
 print ("  ENTRAINEMENT ML")
 print ("="*55 )
 
-train_df =read_csv (DATASET_TRAIN )
-val_df =read_csv (DATASET_VAL )
+def source_group(pair_id):
+    original = re.sub(r"^augmented_\d+_.+?_from_", "", pair_id)
+    version_pair = re.search(r"(?:^|__)([^_].*?)_v\d+__to__", original)
+    if version_pair:
+        return version_pair.group(1).split("__")[-1]
+    return re.sub(r"__[0-9a-f]{7,40}__[0-9a-f]{7,40}$", "", original)
 
-if DATASET_ALL .exists ():
-    full =read_csv (DATASET_ALL )
-    full [FEATURES ]=full [FEATURES ].fillna (0 )
-    _ ,test_df =train_test_split (full ,test_size =0.10 ,random_state =42 ,
-    stratify =full ["label"])
-else :
-    _ ,test_df =train_test_split (val_df ,test_size =0.50 ,random_state =42 ,
-    stratify =val_df ["label"])
+
+def split_dataset(full):
+    groups = full["pair_id"].map(source_group)
+    labels = set(full["label"])
+    outer = GroupShuffleSplit(n_splits=64, test_size=0.15, random_state=42)
+    for remaining, test in outer.split(full, groups=groups):
+        candidates = full.iloc[remaining]
+        candidate_groups = groups.iloc[remaining]
+        if set(full.iloc[test]["label"]) != labels:
+            continue
+        inner = GroupShuffleSplit(n_splits=64, test_size=0.15 / 0.85, random_state=43)
+        for train, validation in inner.split(candidates, groups=candidate_groups):
+            parts = (candidates.iloc[train].copy(), candidates.iloc[validation].copy(), full.iloc[test].copy())
+            if all(set(part["label"]) == labels for part in parts):
+                return parts
+    raise ValueError("Could not split source groups while retaining all classes in each dataset")
+
+
+train_df, val_df, test_df = split_dataset(read_csv(DATASET_ALL))
+split_groups = [set(frame["pair_id"].map(source_group)) for frame in (train_df, val_df, test_df)]
+assert not any(split_groups[i] & split_groups[j] for i, j in ((0, 1), (0, 2), (1, 2)))
 
 train_df [FEATURES ]=train_df [FEATURES ].fillna (0 )
 val_df [FEATURES ]=val_df [FEATURES ].fillna (0 )
@@ -86,7 +105,9 @@ n_estimators =200 ,max_depth =None ,
 min_samples_split =2 ,min_samples_leaf =1 ,
 random_state =42 ,n_jobs =-1 
 )
-rf .fit (X_train ,y_train_enc )
+sample_weights = compute_sample_weight("balanced", y_train_enc)
+rf.fit(X_train, y_train_enc, sample_weight=sample_weights)
+rf_val_macro = f1_score(y_val_enc, rf.predict(X_val), average="macro", zero_division=0)
 rf_val_acc =accuracy_score (y_val_enc ,rf .predict (X_val ))
 rf_test_acc =accuracy_score (y_test_enc ,rf .predict (X_test ))
 print (f"  Val  accuracy : {rf_val_acc*100:.1f}%")
@@ -102,17 +123,18 @@ n_estimators =200 ,max_depth =6 ,learning_rate =0.1 ,
 subsample =0.8 ,colsample_bytree =0.8 ,
 random_state =42 ,eval_metric ="mlogloss",verbosity =0 
 )
-xgb_model .fit (X_train ,y_train_enc ,
-eval_set =[(X_val ,y_val_enc )],verbose =False )
+xgb_model.fit(X_train, y_train_enc, sample_weight=sample_weights,
+              eval_set=[(X_val, y_val_enc)], verbose=False)
+xgb_val_macro = f1_score(y_val_enc, xgb_model.predict(X_val), average="macro", zero_division=0)
 xgb_val_acc =accuracy_score (y_val_enc ,xgb_model .predict (X_val ))
 xgb_test_acc =accuracy_score (y_test_enc ,xgb_model .predict (X_test ))
 print (f"  Val  accuracy : {xgb_val_acc*100:.1f}%")
 print (f"  Test accuracy : {xgb_test_acc*100:.1f}%")
 joblib .dump (xgb_model ,MODELS_ML_DIR /"xgboost.pkl")
 
-best_name ="random_forest"if rf_test_acc >=xgb_test_acc else "xgboost"
-best_model =rf if rf_test_acc >=xgb_test_acc else xgb_model 
-best_acc =max (rf_test_acc ,xgb_test_acc )
+best_name ="random_forest"if rf_val_macro >= xgb_val_macro else "xgboost"
+best_model =rf if rf_val_macro >= xgb_val_macro else xgb_model
+best_acc = rf_test_acc if best_name == "random_forest" else xgb_test_acc
 joblib .dump (best_model ,MODELS_ML_DIR /"best_model.pkl")
 
 print ("\n"+"="*55 )
@@ -121,6 +143,20 @@ print (f"  Test accuracy   : {best_acc*100:.1f}%")
 print ("="*55 )
 
 y_pred =best_model .predict (X_test )
+train_vectors = set(X_train.itertuples(index=False, name=None))
+novel = [vector not in train_vectors for vector in X_test.itertuples(index=False, name=None)]
+novel_expected = y_test_enc[novel]
+novel_predicted = y_pred[novel]
+novel_test = {
+    "rows": int(sum(novel)),
+    "distinct_vectors": len({vector for vector, is_novel in
+                             zip(X_test.itertuples(index=False, name=None), novel) if is_novel}),
+    "accuracy": float(accuracy_score(novel_expected, novel_predicted)) if any(novel) else None,
+    "macro_f1": float(f1_score(novel_expected, novel_predicted,
+                              average="macro", zero_division=0)) if any(novel) else None,
+    "label_support": {str(name): int((novel_expected == idx).sum())
+                      for idx, name in enumerate(le.classes_)},
+}
 labels_present =sorted (set (y_test_enc )|set (y_pred ))
 report =classification_report (
 y_test_enc ,y_pred ,
@@ -148,6 +184,14 @@ result ={
 "xgboost_test":round (xgb_test_acc ,4 ),
 "best_test_accuracy":round (best_acc ,4 ),
 "nb_classes":len (le .classes_ ),
+"split_method":"grouped_by_source_family",
+"source_groups":dict(zip(("train", "validation", "test"), map(len, split_groups))),
+"selection_metric":"validation_macro_f1",
+"random_forest_val_macro_f1":round(rf_val_macro, 4),
+"xgboost_val_macro_f1":round(xgb_val_macro, 4),
+"test_novel_vectors":novel_test,
+"test_seen_vector_rows":len(X_test) - novel_test["rows"],
+"class_weighting":"balanced",
 "nb_train":len (X_train ),
 "nb_val":len (X_val ),
 "nb_test":len (X_test ),

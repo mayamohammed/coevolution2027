@@ -52,17 +52,17 @@ public class MigrationReportExporter {
         sb.append("    \"failed\":  ").append(failed).append(",\n");
         sb.append("    \"valid\":   ").append(valid).append(",\n");
         sb.append("    \"success_rate_pct\": ")
-            .append(total > 0 ? String.format("%.2f", success * 100.0 / total) : "0")
+            .append(total > 0 ? String.format(Locale.ROOT, "%.2f", success * 100.0 / total) : "0")
             .append(",\n");
         sb.append("    \"validation_rate_pct\": ")
-            .append(total > 0 ? String.format("%.2f", valid * 100.0 / total) : "0")
+            .append(total > 0 ? String.format(Locale.ROOT, "%.2f", valid * 100.0 / total) : "0")
             .append("\n  },\n");
 
         
         sb.append("  \"label_distribution\": {\n");
         List<Map.Entry<String, Integer>> entries = new ArrayList<>(dist.entrySet());
         for (int i = 0; i < entries.size(); i++) {
-            sb.append("    \"").append(entries.get(i).getKey())
+            sb.append("    \"").append(XmiReportExporter.esc(entries.get(i).getKey()))
               .append("\": ").append(entries.get(i).getValue());
             if (i < entries.size() - 1) sb.append(",");
             sb.append("\n");
@@ -78,14 +78,14 @@ public class MigrationReportExporter {
             sb.append("      \"index\": ").append(i).append(",\n");
             if (r.getPlan() != null) {
                 sb.append("      \"source\":     \"")
-                  .append(new File(r.getPlan().getSourceModel()).getName())
+                  .append(XmiReportExporter.esc(new File(r.getPlan().getSourceModel()).getName()))
                   .append("\",\n");
                 sb.append("      \"atl_file\":   \"")
-                  .append(r.getPlan().getAtlFile()).append("\",\n");
+                  .append(XmiReportExporter.esc(r.getPlan().getAtlFile())).append("\",\n");
                 sb.append("      \"label\":      \"")
-                  .append(r.getPlan().getPredictionLabel()).append("\",\n");
+                  .append(XmiReportExporter.esc(r.getPlan().getPredictionLabel())).append("\",\n");
                 sb.append("      \"confidence\": ")
-                  .append(String.format("%.4f", r.getPlan().getConfidence()))
+                  .append(String.format(Locale.ROOT, "%.4f", r.getPlan().getConfidence()))
                   .append(",\n");
             }
             sb.append("      \"success\":    ").append(r.isSuccess()).append(",\n");
@@ -105,8 +105,9 @@ public class MigrationReportExporter {
         try (PrintWriter pw = new PrintWriter(new OutputStreamWriter(
                 new FileOutputStream(path), StandardCharsets.UTF_8))) {
             pw.print(sb.toString());
+            if (pw.checkError()) throw new IOException("Incomplete JSON report");
         } catch (IOException e) {
-            System.err.println("[EXP] Error writing report: " + e.getMessage());
+            throw new UncheckedIOException("Cannot write " + path, e);
         }
 
         System.out.printf("[EXP] Report saved: %s%n", path);
@@ -131,13 +132,14 @@ public class MigrationReportExporter {
                 String lbl   = r.getPlan() != null ? r.getPlan().getPredictionLabel() : "";
                 String atl   = r.getPlan() != null ? r.getPlan().getAtlFile() : "";
                 double conf  = r.getPlan() != null ? r.getPlan().getConfidence() : 0;
-                pw.printf("%d,%s,%s,%s,%.4f,%b,%d,%d,%d%n",
-                    i, src, lbl, atl, conf,
+                pw.printf(Locale.ROOT, "%d,%s,%s,%s,%.4f,%b,%d,%d,%d%n",
+                    i, XmiReportExporter.csv(src), XmiReportExporter.csv(lbl), XmiReportExporter.csv(atl), conf,
                     r.isSuccess(), r.getDurationMs(),
                     r.getLinesIn(), r.getLinesOut());
             }
+            if (pw.checkError()) throw new IOException("Incomplete CSV report");
         } catch (IOException e) {
-            System.err.println("[EXP] Error writing CSV: " + e.getMessage());
+            throw new UncheckedIOException("Cannot write " + path, e);
         }
         System.out.printf("[EXP] CSV saved: %s%n", path);
         return path;
